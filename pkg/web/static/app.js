@@ -1934,8 +1934,10 @@ function handleMessage(msg) {
                 break;
             }
             setStatus(payload.error, true);
-            // If error mentions "already open", refresh chat list and go back to selection
-            if (payload.error && payload.error.indexOf('already open') !== -1) {
+            // If the chat is already owned by another connection of this session,
+            // refresh the chat list and go back to selection. The backend sends
+            // "already active in another connection"; accept either phrasing.
+            if (payload.error && (payload.error.indexOf('already active in another connection') !== -1 || payload.error.indexOf('already open') !== -1)) {
                 // Reset current chat state
                 currentChat = null;
                 // Go back to selection page to refresh the chat list

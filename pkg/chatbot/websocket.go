@@ -123,6 +123,28 @@ type WSSession struct {
 	approvalTimeout  time.Duration
 	pendingApprovals map[string]*ApprovalRequest
 	approvalMu       sync.Mutex
+
+	// claimed tracks the chat names this connection currently OWNS (has
+	// activated), recorded at claim time — which happens BEFORE the chat is
+	// attached (AttachChat). It is a superset of `chats` (the attached set):
+	// it also covers chats that are claimed but not yet attached (e.g. while
+	// InitChatSession is still running). The connection's cleanup uses this
+	// set (not ChatNames) so that a chat claimed right before the connection
+	// dies is still reliably released, even if the attach never completes.
+	// Without this, a drop during InitChatSession leaks the session's
+	// active-chats count and permanently locks the chat for the session.
+	claimedMu sync.Mutex
+	claimed   map[string]bool
+
+	// inFlightWG tracks in-flight message handlers (each client message is
+	// processed in its own goroutine). The connection cleanup waits on this
+	// before releasing claimed chats, so a handler that claimed a chat right
+	// before the connection died is guaranteed to have finished (and released
+	// or retained its claim) before the cleanup snapshots the claimed set.
+	// Without this drain, the very last message (e.g. a select_chat sent just
+	// before the socket dropped) could claim a chat after the snapshot and
+	// leak the active-chats count.
+	inFlightWG sync.WaitGroup
 }
 
 func NewWSSession(conn *websocket.Conn, sessionID string, cfg *config.Config) *WSSession {
@@ -134,6 +156,74 @@ func NewWSSession(conn *websocket.Conn, sessionID string, cfg *config.Config) *W
 		chats:            make(map[string]*ConnectionChat),
 		approvalTimeout:  DefaultApprovalTimeout,
 		pendingApprovals: make(map[string]*ApprovalRequest),
+		claimed:          make(map[string]bool),
+	}
+}
+
+// ClaimChat records that this connection has claimed (owns) the given chat.
+// Idempotent. It must be called when a chat is activated on this connection,
+// BEFORE the chat is attached, so the connection's cleanup can reliably
+// release it even if the connection dies before the attach completes.
+func (s *WSSession) ClaimChat(name string) {
+	s.claimedMu.Lock()
+	defer s.claimedMu.Unlock()
+	s.claimed[name] = true
+}
+
+// UnclaimChat removes a chat from this connection's claimed set. Called when
+// the chat is released by this connection (deselected, or activation failed
+// or was aborted).
+func (s *WSSession) UnclaimChat(name string) {
+	s.claimedMu.Lock()
+	defer s.claimedMu.Unlock()
+	delete(s.claimed, name)
+}
+
+// ClaimedChats returns all chat names this connection currently owns (has
+// claimed). This is a superset of ChatNames(): it includes chats that were
+// claimed but not yet attached. The connection cleanup uses this to release
+// every activated chat exactly once.
+func (s *WSSession) ClaimedChats() []string {
+	s.claimedMu.Lock()
+	defer s.claimedMu.Unlock()
+	names := make([]string, 0, len(s.claimed))
+	for name := range s.claimed {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// AddInFlight marks a newly spawned in-flight message handler so the
+// connection cleanup can wait for it.
+func (s *WSSession) AddInFlight() {
+	s.inFlightWG.Add(1)
+}
+
+// DoneInFlight marks an in-flight message handler as finished.
+func (s *WSSession) DoneInFlight() {
+	s.inFlightWG.Done()
+}
+
+// WaitInFlight blocks until all tracked in-flight handlers have finished, or
+// up to timeout. Returns true if all finished, false on timeout. Used by the
+// connection cleanup to ensure no handler can still claim a chat after the
+// claimed set is snapshotted.
+func (s *WSSession) WaitInFlight(timeout time.Duration) bool {
+	done := make(chan struct{})
+	go func() {
+		s.inFlightWG.Wait()
+		close(done)
+	}()
+	if timeout <= 0 {
+		<-done
+		return true
+	}
+	select {
+	case <-done:
+		return true
+	case <-time.After(timeout):
+		return false
 	}
 }
 

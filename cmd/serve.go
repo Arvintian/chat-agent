@@ -495,16 +495,25 @@ func (sm *SessionManager) tryRegisterConnection(sessionID string) {
 	log.Printf("Session %s: connection count increased to %d", sessionID, sm.connectionCount[sessionID])
 }
 
-// markChatActive increments the active count for a chat in a session.
-// Returns true if this is the first connection to activate this chat.
-func (sm *SessionManager) markChatActive(sessionID, chatName string) {
+// tryClaimChat atomically claims a chat for a session, enforcing single
+// ownership: it increments the active count only if the chat is not already
+// active. It returns true if the claim succeeded (the caller now owns the
+// chat) and false if it was already claimed by another connection. The check
+// and the increment happen under a single lock acquisition, so there is no
+// TOCTOU window that would let two connections both claim the same chat and
+// over-count the session's active chats.
+func (sm *SessionManager) tryClaimChat(sessionID, chatName string) bool {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 	if sm.activeChats[sessionID] == nil {
 		sm.activeChats[sessionID] = make(map[string]int)
 	}
+	if sm.activeChats[sessionID][chatName] > 0 {
+		return false // already owned by another connection
+	}
 	sm.activeChats[sessionID][chatName]++
 	log.Printf("Session %s: chat '%s' active count increased to %d", sessionID, chatName, sm.activeChats[sessionID][chatName])
+	return true
 }
 
 // markChatInactive decrements the active count for a chat in a session.
@@ -524,16 +533,6 @@ func (sm *SessionManager) markChatInactive(sessionID, chatName string) {
 		}
 	}
 	log.Printf("Session %s: chat '%s' active count decreased", sessionID, chatName)
-}
-
-// isChatActive checks if a chat is already active in another connection of the same session.
-func (sm *SessionManager) isChatActive(sessionID, chatName string) bool {
-	sm.mu.RLock()
-	defer sm.mu.RUnlock()
-	if chats, ok := sm.activeChats[sessionID]; ok {
-		return chats[chatName] > 0
-	}
-	return false
 }
 
 // getActiveChats returns the set of active chat names for a session.
@@ -767,8 +766,23 @@ func (h *WebSocketHandler) HandleWebSocket(w http.ResponseWriter, r *http.Reques
 		// consuming tokens after the client is gone.
 		session.CancelAllInFlight()
 
-		// Mark all chats active on this connection as inactive
-		for _, chatName := range session.ChatNames() {
+		// Drain in-flight message handlers before releasing claimed chats. This
+		// guarantees a handler that claimed a chat right before the connection
+		// died (e.g. a select_chat whose InitChatSession was still running) has
+		// finished — and either released its claim itself (bail-out on
+		// IsClosed/failure) or left it in the claimed set — before we snapshot.
+		// Bounded so a pathological stuck handler cannot block the close forever.
+		if !session.WaitInFlight(10 * time.Second) {
+			log.Printf("Session %s: timed out draining in-flight handlers on close", sessionID)
+		}
+
+		// Mark every chat this connection OWNS (claimed) as inactive. We use the
+		// claimed set rather than the attached set (ChatNames) so that a chat
+		// claimed right before the connection died (e.g. while InitChatSession was
+		// still running and it never got attached) is released too. Otherwise that
+		// claim would leak the session's active-chats count and permanently lock
+		// the chat for the session (frontend could never select it again).
+		for _, chatName := range session.ClaimedChats() {
 			h.sessionManager.markChatInactive(sessionID, chatName)
 		}
 
@@ -801,7 +815,13 @@ func (h *WebSocketHandler) HandleWebSocket(w http.ResponseWriter, r *http.Reques
 			continue
 		}
 
-		go h.processMessage(session, &wsMsg)
+		// Track the handler so the close cleanup can wait for it before
+		// releasing claimed chats (see the deferred cleanup above).
+		session.AddInFlight()
+		go func() {
+			defer session.DoneInFlight()
+			h.processMessage(session, &wsMsg)
+		}()
 	}
 }
 
@@ -854,10 +874,13 @@ func (h *WebSocketHandler) ensureChatActive(session *chatbot.WSSession, chatName
 	if session.GetChat(chatName) != nil {
 		return "" // already attached on this connection (concurrent select_chat)
 	}
-	if h.sessionManager.isChatActive(session.SessionID, chatName) {
+	// Atomically claim the chat (single-owner guarantee, no TOCTOU window).
+	if !h.sessionManager.tryClaimChat(session.SessionID, chatName) {
 		return fmt.Sprintf("Chat '%s' is already active in another connection of this session", chatName)
 	}
-	h.sessionManager.markChatActive(session.SessionID, chatName)
+	// Record the claim on the connection itself so its cleanup can release it
+	// even if the connection dies before the chat is attached (AttachChat).
+	session.ClaimChat(chatName)
 	return ""
 }
 
@@ -885,6 +908,12 @@ func (h *WebSocketHandler) handleSelectChat(session *chatbot.WSSession, req *Cha
 		return
 	}
 
+	// Bail out early if the connection is already closing: no point claiming a
+	// chat (and incrementing the session's active count) for a dead connection.
+	if session.IsClosed() {
+		return
+	}
+
 	// Verify chat exists
 	chatCfg, ok := h.cfg.Chats[chatName]
 	if !ok {
@@ -894,6 +923,10 @@ func (h *WebSocketHandler) handleSelectChat(session *chatbot.WSSession, req *Cha
 
 	var chatSession *chatbot.ChatSession
 	var chatBot *chatbot.ChatBot
+	// created is true only when this call freshly initialized a chat session
+	// (brand-new chat). Restored / re-activated sessions are owned by the
+	// session manager and must not be closed here.
+	created := false
 	message := fmt.Sprintf("Selected chat: %s", chatName)
 
 	// Look up a saved state once (single read — a second lookup could observe
@@ -930,11 +963,26 @@ func (h *WebSocketHandler) handleSelectChat(session *chatbot.WSSession, req *Cha
 		chatSession, err = chatbot.InitChatSession(ctx, h.cfg, chatName, session.SessionID, false)
 		if err != nil {
 			h.sessionManager.markChatInactive(session.SessionID, chatName)
+			session.UnclaimChat(chatName)
 			h.sendChatError(session, chatName, fmt.Sprintf("Failed to initialize chat session: %v", err))
 			return
 		}
+		created = true
 		cb := chatbot.NewChatBot(ctx, chatSession.Agent, chatSession.Manager, nil, chatSession.PersistenceStore())
 		chatBot = &cb
+	}
+
+	// The connection may have closed while we were (re)activating — InitChatSession
+	// in particular can be slow (loading tools/history/MCP). If so, abort before
+	// attaching: it avoids leaking an orphan chat on a dead connection and the
+	// freshly created session, and releases the active-chats claim we took.
+	if session.IsClosed() {
+		h.sessionManager.markChatInactive(session.SessionID, chatName)
+		session.UnclaimChat(chatName)
+		if created && chatSession != nil {
+			_ = chatSession.Close()
+		}
+		return
 	}
 
 	// Attach on this connection (re-binds the ChatBot output handler)
@@ -1117,6 +1165,7 @@ func (h *WebSocketHandler) handleDeselectChat(session *chatbot.WSSession, req *C
 	log.Printf("Session %s: Deselecting chat '%s'", session.SessionID, chatName)
 	session.DetachChat(chatName)
 	h.sessionManager.markChatInactive(session.SessionID, chatName)
+	session.UnclaimChat(chatName)
 	if session.CurrentChat == chatName {
 		session.CurrentChat = ""
 	}
