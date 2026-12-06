@@ -483,31 +483,84 @@ pre.code-block:hover .code-preview-btn {
     animation: modalSlideIn 0.3s ease;
 }
 
+/* 紧凑的预览头部（banner）：高度约 32px，让出更多空间给内容 */
 .html-preview-header {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding: 16px 24px;
+    padding: 3px 12px;
     border-bottom: 1px solid #eee;
     flex-shrink: 0;
 }
 
 .html-preview-header h3 {
     margin: 0;
-    font-size: 18px;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.4;
     color: #333;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
-.html-preview-header .modal-close {
-    font-size: 28px;
+.html-preview-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.html-preview-header .modal-fullscreen-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 2px;
+    border: none;
+    background: transparent;
     color: #999;
     cursor: pointer;
     line-height: 1;
     transition: color 0.2s;
 }
 
+.html-preview-header .modal-fullscreen-btn:hover {
+    color: #333;
+}
+
+/* 全屏时切换展开/缩小图标 */
+.html-preview-header .modal-fullscreen-btn .icon-compress {
+    display: none;
+}
+
+.html-preview-header .modal-fullscreen-btn.fullscreen-active .icon-expand {
+    display: none;
+}
+
+.html-preview-header .modal-fullscreen-btn.fullscreen-active .icon-compress {
+    display: inline;
+}
+
+.html-preview-header .modal-close {
+    font-size: 22px;
+    color: #999;
+    cursor: pointer;
+    line-height: 1;
+    padding: 0 2px;
+    transition: color 0.2s;
+}
+
 .html-preview-header .modal-close:hover {
     color: #333;
+}
+
+/* 预览窗口全屏/整窗缩放：铺满整个屏幕 */
+.html-preview-modal-content:fullscreen,
+.html-preview-modal-content:-webkit-full-screen {
+    width: 100vw;
+    max-width: none;
+    height: 100vh;
+    border-radius: 0;
+    animation: none;
 }
 
 .html-preview-body {
@@ -528,11 +581,11 @@ pre.code-block:hover .code-preview-btn {
     }
 
     .html-preview-header {
-        padding: 12px 16px;
+        padding: 2px 10px;
     }
 
     .html-preview-header h3 {
-        font-size: 16px;
+        font-size: 13px;
     }
 }
 

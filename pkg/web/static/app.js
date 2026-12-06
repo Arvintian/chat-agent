@@ -3335,13 +3335,24 @@ function previewHtml(htmlCode) {
     hideHtmlPreview();
 
     // 通过 Blob URL 加载 HTML 内容（替代 srcdoc，避免白屏）
-    // Blob URL 是临时的内存文件，sandbox 确保隔离
+    // 不设置 sandbox：开放完整浏览器能力（localStorage、cookie、fetch、
+    // form、弹窗、下载、模态框、全屏、摄像头/麦克风等），避免预览时
+    // 因受限的 opaque origin 导致脚本或资源加载报错。
     const blob = new Blob([htmlCode], { type: 'text/html' });
     const blobUrl = URL.createObjectURL(blob);
 
     const iframe = document.createElement('iframe');
     iframe.id = 'html-preview-frame';
-    iframe.setAttribute('sandbox', 'allow-scripts');
+    // 开放 iframe 可用的浏览器特性权限
+    iframe.setAttribute('allow', [
+        'accelerometer', 'ambient-light-sensor', 'autoplay', 'camera',
+        'clipboard-read', 'clipboard-write', 'encrypted-media', 'fullscreen',
+        'geolocation', 'gyroscope', 'hid', 'magnetometer', 'microphone',
+        'midi', 'payment', 'picture-in-picture', 'publickey-credentials-get',
+        'screen-wake-lock', 'serial', 'usb', 'web-share', 'xr-spatial-tracking'
+    ].join('; '));
+    iframe.setAttribute('allowfullscreen', 'true');
+    iframe.setAttribute('allowpaymentrequest', 'true');
     iframe.style.cssText = 'width: 100%; height: 100%; border: none; border-radius: 0 0 12px 12px;';
     iframe.src = blobUrl;
     // 存储 blob URL 以便关闭时释放
@@ -3350,6 +3361,7 @@ function previewHtml(htmlCode) {
 
     modal.style.display = 'flex';
     document.body.style.overflow = 'hidden';
+    updateHtmlPreviewFullscreenBtn();
 }
 
 // 隐藏 HTML 预览弹框
@@ -3369,6 +3381,57 @@ function hideHtmlPreview() {
         iframe.remove();
     }
 
+    // 关闭时退出全屏，避免残留全屏状态
+    if (isHtmlPreviewFullscreen()) {
+        exitHtmlPreviewFullscreen();
+    }
+}
+
+// 当前预览是否处于全屏状态
+function isHtmlPreviewFullscreen() {
+    return !!(document.fullscreenElement || document.webkitFullscreenElement);
+}
+
+// 退出 HTML 预览全屏
+function exitHtmlPreviewFullscreen() {
+    if (document.exitFullscreen) {
+        document.exitFullscreen().catch(() => { });
+    } else if (document.webkitExitFullscreen) {
+        document.webkitExitFullscreen();
+    }
+}
+
+// 切换 HTML 预览的浏览器全窗口缩放（全屏）
+function toggleHtmlPreviewFullscreen() {
+    const content = document.querySelector('#html-preview-modal .html-preview-modal-content');
+    if (!content) return;
+
+    if (isHtmlPreviewFullscreen()) {
+        exitHtmlPreviewFullscreen();
+        return;
+    }
+
+    const request = content.requestFullscreen || content.webkitRequestFullscreen;
+    if (!request) {
+        showToast('Fullscreen not supported', false);
+        return;
+    }
+    const result = request.call(content, { navigationUI: 'hide' });
+    if (result && typeof result.catch === 'function') {
+        result.catch(() => showToast('Fullscreen request failed', false));
+    }
+}
+
+// 全屏状态变化时同步按钮图标与提示
+document.addEventListener('fullscreenchange', updateHtmlPreviewFullscreenBtn);
+document.addEventListener('webkitfullscreenchange', updateHtmlPreviewFullscreenBtn);
+
+function updateHtmlPreviewFullscreenBtn() {
+    const btn = document.getElementById('html-preview-fullscreen');
+    if (!btn) return;
+    const active = isHtmlPreviewFullscreen();
+    btn.classList.toggle('fullscreen-active', active);
+    btn.title = active ? 'Exit Full Screen (Esc)' : 'Full Screen';
 }
 
 // 复制代码块内容
