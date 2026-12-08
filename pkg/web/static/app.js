@@ -489,6 +489,57 @@ let activeChatsMap = {};
 
 // Scroll behavior is now handled by scroll-handler.js module
 
+// ===== Screen wake lock (mobile: keep the screen on while any chat is generating) =====
+// Uses the Screen Wake Lock API (iOS 16.4+ Safari, Android Chrome, ...).
+// Any browser without support silently degrades (the promise rejects / the
+// API is absent). The lock is automatically released by the OS when the page
+// goes to background, so it is re-requested on visibilitychange.
+let wakeLockSentinel = null;  // current WakeLockSentinel (null = not held)
+let wakeLockHeld = false;     // true while at least one open chat is generating
+
+async function requestWakeLock() {
+    // Mobile only: the goal is to keep a phone's screen on during long
+    // generations; on desktop the OS screen-off policy is usually desired.
+    if (!isMobileDevice() || !('wakeLock' in navigator) || wakeLockSentinel) return;
+    try {
+        const sentinel = await navigator.wakeLock.request('screen');
+        // State changed while the request was in flight (e.g. generation
+        // finished and the lock was already dropped): release and ignore.
+        if (!wakeLockHeld) { sentinel.release().catch(() => {}); return; }
+        wakeLockSentinel = sentinel;
+        sentinel.addEventListener('release', () => {
+            if (wakeLockSentinel === sentinel) wakeLockSentinel = null;
+        });
+    } catch (e) {
+        console.warn('Screen wake lock request failed:', e);
+    }
+}
+
+// Acquire/release the wake lock to follow the generating state of all open
+// chats (active or streaming in the background). Call after any change of
+// ctx.generating.
+function syncWakeLock() {
+    const want = Object.keys(openChats).some(name => openChats[name].generating);
+    if (want && !wakeLockHeld) {
+        wakeLockHeld = true;
+        if (document.visibilityState === 'visible') requestWakeLock();
+    } else if (!want && wakeLockHeld) {
+        wakeLockHeld = false;
+        if (wakeLockSentinel) {
+            wakeLockSentinel.release().catch(() => {});
+            wakeLockSentinel = null;
+        }
+    }
+}
+
+// The OS releases the lock when the page is hidden; re-acquire when it comes
+// back (only while a chat is still generating).
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && wakeLockHeld && !wakeLockSentinel) {
+        requestWakeLock();
+    }
+});
+
 // Session ID storage key (localStorage - persistent across tabs and browser restarts)
 const SESSION_ID_KEY = 'chat_agent_session_id';
 
@@ -1160,6 +1211,7 @@ function deselectChat(chatName) {
     if (ctx) {
         ctx.generating = false;
         ctx.stream = null;
+        syncWakeLock();
     }
     delete openChats[chatName];
     saveTabState();
@@ -1249,6 +1301,7 @@ function backToChatSelection() {
     Object.keys(openChats).forEach(function (k) { delete openChats[k]; });
     deferredTerminals = [];
     renderTabs();
+    syncWakeLock();
 
     // Clear current chat state (but keep session ID and WebSocket connection)
     currentChat = null;
@@ -1355,6 +1408,7 @@ function releaseHeldFinal(chatName) {
         ctx.generating = false;
         ctx.unread++;
         renderTabs();
+        syncWakeLock();
     }
 }
 
@@ -1643,6 +1697,7 @@ function connectWebSocket() {
         isGenerating = false;
         updateSendButton();
         renderTabs();
+        syncWakeLock();
 
         // Disable input while disconnected
         const input = document.getElementById('message-input');
@@ -1769,6 +1824,7 @@ function accumulateBackgroundChunk(ctx, payload) {
         ctx.generating = false;
         ctx.unread++;
         renderTabs();
+        syncWakeLock();
         return;
     }
     if (payload.content_type === 'system') return; // compression hints: not shown in background
@@ -1825,6 +1881,7 @@ function finishBackgroundChat(ctx, save) {
     ctx.generating = false;
     ctx.unread++;
     renderTabs();
+    syncWakeLock();
 }
 
 // Reset the generating state of the (active) chat after a terminal event.
@@ -1838,6 +1895,7 @@ function finalizeActiveChat() {
         }
     }
     renderTabs();
+    syncWakeLock();
 }
 
 function handleMessage(msg) {
@@ -2424,6 +2482,7 @@ function sendMessage() {
     }
     updateSendButton();
     renderTabs();
+    syncWakeLock();
 
     // Send message with files
     ws.send(JSON.stringify({
@@ -2574,6 +2633,7 @@ function regenerate() {
     }
     updateSendButton();
     renderTabs();
+    syncWakeLock();
 
     // Send regenerate message
     ws.send(JSON.stringify({
