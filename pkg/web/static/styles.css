@@ -4,11 +4,24 @@
     padding: 0;
 }
 
+html {
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+}
+
 body {
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     background-color: white;
-    height: 100dvh;
+    /* Pin the page to the viewport: on mobile the browser can scroll the
+       layout viewport when the soft keyboard opens, dragging the page up
+       and exposing the body background (purple gradient). Fixing the body
+       makes the page undraggable. */
+    position: fixed;
+    inset: 0;
+    width: 100%;
     overflow: hidden;
+    overscroll-behavior: none;
     display: flex;
     flex-direction: column;
 }

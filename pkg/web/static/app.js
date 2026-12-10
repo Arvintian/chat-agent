@@ -3796,6 +3796,13 @@ function handleViewportChange() {
     const viewportHeight = viewport ? viewport.height : window.innerHeight;
     const chatPanel = document.getElementById('chat-panel');
 
+    // The mobile browser may scroll the layout viewport when the keyboard
+    // opens (dragging the page up and exposing the background). Always pin
+    // the window back to the origin so accidental drags can't move the page.
+    if (window.scrollX !== 0 || window.scrollY !== 0) {
+        window.scrollTo(0, 0);
+    }
+
     // Always keep chat-panel height in sync with actual viewport
     if (chatPanel && chatPanel.style.display !== 'none') {
         chatPanel.style.height = viewportHeight + 'px';
