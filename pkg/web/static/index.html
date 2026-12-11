@@ -16,6 +16,39 @@
     <link rel="icon" type="image/svg+xml"
         href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='bg' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' style='stop-color:%23667eea'/%3E%3Cstop offset='100%25' style='stop-color:%23764ba2'/%3E%3C/linearGradient%3E%3C/defs%3E%3Ccircle cx='32' cy='32' r='28' fill='url(%23bg)'/%3E%3Crect x='15' y='18' width='34' height='28' rx='8' fill='white'/%3E%3Ccircle cx='24' cy='32' r='3' fill='%23d4c5f0'/%3E%3Ccircle cx='32' cy='32' r='3' fill='%239b7ec4'/%3E%3Ccircle cx='40' cy='32' r='3' fill='%23764ba2'/%3E%3C/svg%3E">
     <link rel="stylesheet" href="styles.css">
+    <script>
+        // Pre-enter the restored chat BEFORE the first paint so the
+        // chat-selection page never flashes on mobile. This runs synchronously
+        // in <head>, before any panel is rendered. app.js's init() confirms the
+        // chat still exists on the server and falls back to the selection page
+        // (by removing the `auto-enter` class) if it no longer does.
+        (function () {
+            try {
+                var name = null;
+                // Same storage keys as app.js: per-tab layout first, then the
+                // last explicitly selected chat (shared across tabs).
+                var raw = sessionStorage.getItem('chat_agent_tab_chat');
+                if (raw) {
+                    try {
+                        var data = JSON.parse(raw);
+                        if (data && Array.isArray(data.open) && data.open.length > 0) {
+                            name = (data.active && data.open.indexOf(data.active) !== -1)
+                                ? data.active : data.open[data.open.length - 1];
+                        } else if (typeof data === 'string' && data) {
+                            name = data;
+                        }
+                    } catch (e) {
+                        name = raw;
+                    }
+                }
+                if (!name) name = localStorage.getItem('chat_agent_last_chat');
+                if (name) {
+                    window.__autoEnterChat = name;
+                    document.documentElement.classList.add('auto-enter');
+                }
+            } catch (e) { /* storage unavailable: use the normal flow */ }
+        })();
+    </script>
 </head>
 
 <body>
@@ -46,7 +79,9 @@
     <div class="page-wrapper" id="chat-panel" style="display: none; flex-direction: column;">
         <div class="header">
             <div class="header-left">
-                <button id="keep-btn" onclick="keepSession()" title="Execute Keep Hook">💾 Keep</button>
+                <!-- Hidden by default: applyChatHeader() shows it only for chats with a keep hook.
+     Avoids a header layout jump between the pre-paint preview and init(). -->
+                <button id="keep-btn" onclick="keepSession()" title="Execute Keep Hook" style="display: none;">💾 Keep</button>
                 <span id="agent-header" onclick="headerBack()">
                     <span class="back-icon">←</span>
                     <span class="chat-name-text">🤖 Chat-Agent</span>
@@ -54,10 +89,20 @@
             </div>
             <div class="header-right">
                 <button id="clear-btn" onclick="showClearModal()" title="Clear Conversation (Ctrl+K quick clear, Ctrl+Shift+K clear with local data)">
-                    🗑️ Clear <span id="clear-count" class="clear-count">(0)</span>
+                    🗑️ Clear <span id="clear-count" class="clear-count" style="display: none;">(0)</span>
                 </button>
             </div>
         </div>
+        <script>
+            // Write the restored chat's title into the header immediately during
+            // parsing, so the centered header never paints the default
+            // "🤖 Chat-Agent" text before switching to the chat name.
+            if (window.__autoEnterChat) {
+                document.title = window.__autoEnterChat;
+                var __t = document.querySelector('#agent-header .chat-name-text');
+                if (__t) __t.textContent = '\uD83D\uDCAC ' + window.__autoEnterChat;
+            }
+        </script>
 
         <!-- Clear Session Modal -->
         <div id="clear-modal" class="modal" style="display: none;">

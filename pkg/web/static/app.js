@@ -554,8 +554,16 @@ const TAB_CHAT_KEY = 'chat_agent_tab_chat';
 // Flag to distinguish between initial page load and user-initiated back-to-selection
 let isInitialPageLoad = true;
 
+// Guard against a reload loop when basic auth keeps failing (e.g. the user
+// dismisses the login prompt): only auto-reload once per page load.
+let authReloadAttempted = false;
+
 // Flag: true when startChat() is called from init() auto-start, false when user explicitly clicks start
 let isAutoStarting = false;
+
+// WebUI title from /config (default 'Chat-Agent'), kept so the preview
+// fallback can restore the tab title if the auto-enter doesn't happen.
+let webuiTitle = 'Chat-Agent';
 
 // Load last used chat from localStorage (shared across tabs, for new tabs only)
 function loadLastChat() {
@@ -873,9 +881,15 @@ async function init() {
         const configResponse = await fetch('/config');
         const configData = await configResponse.json();
         const appTitle = configData.webui?.title || 'Chat-Agent';
-        document.title = appTitle;
+        webuiTitle = appTitle;
         document.getElementById('login-header').textContent = '🤖 ' + appTitle;
-        document.getElementById('agent-header').textContent = '🤖 ' + appTitle;
+        // During the pre-paint preview the header/title already show the
+        // restored chat name; don't clobber them with the app title here
+        // (that would flash "🤖 AppTitle" before startChat() rewrites it).
+        if (!window.__autoEnterChat) {
+            document.title = appTitle;
+            document.getElementById('agent-header').textContent = '🤖 ' + appTitle;
+        }
     } catch (e) {
         console.error('Failed to load webui config:', e);
     }
@@ -888,6 +902,22 @@ async function init() {
             : '/chats';
 
         const response = await fetch(chatsUrl);
+        // Basic auth expired: fetch() gets a bare 401 and the browser won't
+        // retry it with fresh credentials. Reload so the navigation request
+        // triggers the login prompt; after login the reload succeeds.
+        if (response.status === 401) {
+            if (!authReloadAttempted) {
+                authReloadAttempted = true;
+                console.warn('Unauthorized loading chats; reloading to trigger login');
+                location.reload();
+            } else {
+                setStatus('登录已过期，请重新登录后刷新页面', true);
+            }
+            return;
+        }
+        if (!response.ok) {
+            throw new Error('Failed to load chats: HTTP ' + response.status);
+        }
         const data = await response.json();
         const select = document.getElementById('chat-select');
         // Clear existing options to prevent duplicates when re-initializing
@@ -994,6 +1024,20 @@ async function init() {
         isInitialPageLoad = false;
     } catch (e) {
         console.error('Failed to load chats:', e);
+    } finally {
+        // End the pre-paint preview (see index.html): if the auto-enter went
+        // through, startChat() already set the panels' inline styles; if the
+        // chat no longer exists / is locked / the fetch failed, removing the
+        // class simply reveals the selection page by default CSS.
+        document.documentElement.classList.remove('auto-enter');
+        if (window.__autoEnterChat) {
+            window.__autoEnterChat = null;
+            // Preview never became an entered chat: restore the app title on
+            // the tab (the preview had set it to the chat name).
+            if (!currentChat) {
+                document.title = webuiTitle;
+            }
+        }
     }
 }
 
@@ -3968,5 +4012,12 @@ if (messageInput) {
         }
     }, { passive: false });
 })();
+
+// Pre-paint preview (paired with the `auto-enter` class set by the inline
+// script in index.html): fill in the restored chat's name/title immediately
+// so the first frames already show the chat page instead of the selection page.
+if (window.__autoEnterChat) {
+    applyChatHeader(window.__autoEnterChat);
+}
 
 init();

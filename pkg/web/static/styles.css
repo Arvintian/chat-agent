@@ -83,10 +83,6 @@ body {
     gap: 6px;
 }
 
-#agent-header:hover {
-    color: #667eea;
-}
-
 .back-icon {
     font-size: 16px;
     opacity: 0;
@@ -95,9 +91,19 @@ body {
     color: #667eea;
 }
 
-#agent-header:hover .back-icon {
-    opacity: 1;
-    transform: translateX(0);
+/* Hover feedback only for real hover-capable pointers (mouse/trackpad).
+   Touch devices apply :hover on tap and keep it stuck, so after tapping
+   the banner to go back and re-entering a chat, the chat name would stay
+   purple and the back arrow would remain visible. */
+@media (hover: hover) {
+    #agent-header:hover {
+        color: #667eea;
+    }
+
+    #agent-header:hover .back-icon {
+        opacity: 1;
+        transform: translateX(0);
+    }
 }
 
 .chat-name-text {
@@ -845,6 +851,17 @@ pre.code-block:hover .code-preview-btn {
 
 #send-btn.stopping:hover {
     background-color: #d32f2f;
+}
+
+/* Pre-paint preview of the restored chat (set by the inline script in
+   index.html): skip the chat-selection page entirely on initial load.
+   Removed by app.js's init() once the chat list is confirmed. */
+html.auto-enter .login-panel {
+    display: none !important;
+}
+
+html.auto-enter #chat-panel {
+    display: flex !important;
 }
 
 .login-panel {
