@@ -1677,7 +1677,9 @@ pre.code-block:hover .code-preview-btn {
 @media (max-width: 768px) {
     body {
         height: 100dvh;
-        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        /* Soft background close to the white foreground so screen
+           transitions don't flash a harsh saturated color */
+        background: linear-gradient(135deg, #f4f5fa 0%, #eceef6 100%);
     }
 
     /* Login panel mobile styles */
@@ -2082,7 +2084,7 @@ pre.code-block:hover .code-preview-btn {
 @media (max-width: 480px) {
     body {
         height: 100dvh;
-        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        background: linear-gradient(135deg, #f4f5fa 0%, #eceef6 100%);
     }
 
     /* Login panel on small mobile */
