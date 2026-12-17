@@ -177,9 +177,9 @@ var RootCmd = &cobra.Command{
 			}
 		} else if once != "" {
 			// one-time task or chat
-			err = cb.StreamChat(chatctx, once)
-			if err != nil {
+			if err := cb.StreamChat(chatctx, once); err != nil {
 				os.Stderr.WriteString("\nerror: " + err.Error() + "\n")
+				return err
 			}
 			return nil
 		}
