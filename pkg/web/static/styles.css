@@ -586,10 +586,31 @@ pre.code-block:hover .code-preview-btn {
     flex: 1;
     overflow: hidden;
     background: #fff;
+    position: relative; /* containing block for the edge guards */
 }
 
 .html-preview-body iframe {
     display: block;
+    width: 100%;
+    height: 100%;
+}
+
+/* Edge guards: invisible strips above the preview iframe on both screen
+   edges. Mobile browsers deliver edge swipe-back gestures only when the
+   touch starts on the top-level document — inside an iframe the gesture is
+   swallowed (iOS Safari ignores it entirely), which used to trap the user
+   in the fullscreen preview. With the guards in place the gesture starts
+   on the page, pops the history entry pushed by previewHtml(), and the
+   popstate listener closes the preview instead of the page hanging. */
+.html-preview-edge-guard {
+    display: none; /* desktop: no swipe gestures, keep the iframe fully usable */
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 24px;
+    z-index: 10;
+    background: transparent;
+    -webkit-tap-highlight-color: transparent;
 }
 
 /* Mobile: HTML preview modal
@@ -633,6 +654,19 @@ pre.code-block:hover .code-preview-btn {
     .html-preview-header .modal-close {
         font-size: 26px;
         padding: 0 8px;
+    }
+
+    /* Enable the swipe-back edge guards on mobile */
+    .html-preview-edge-guard {
+        display: block;
+    }
+
+    .html-preview-edge-left {
+        left: 0;
+    }
+
+    .html-preview-edge-right {
+        right: 0;
     }
 }
 

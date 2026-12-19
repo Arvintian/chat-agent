@@ -3430,13 +3430,19 @@ function isHtmlCodeBlock(codeElement) {
 }
 
 // 预览 HTML 代码（iframe 弹框内预览）
+// 历史记录集成：打开预览时压入一条 history 记录，移动端的返回手势/返回键
+// 通过 popstate 关闭预览弹框，而不是直接退出整个页面。移动端预览是全屏
+// iframe，iOS Safari 的手势返回在 iframe 内完全失效（见 popstate 监听与
+// index.html 中的 .html-preview-edge-guard 边缘遮挡层）。
+let htmlPreviewOpen = false;
+
 function previewHtml(htmlCode) {
     const modal = document.getElementById('html-preview-modal');
     const body = modal ? modal.querySelector('.html-preview-body') : null;
     if (!modal || !body) return;
 
-    // 先清理旧 iframe 和 blob URL
-    hideHtmlPreview();
+    // 先清理旧 iframe 和 blob URL（仅清理，不动历史记录）
+    hideHtmlPreviewInner();
 
     // 通过 Blob URL 加载 HTML 内容（替代 srcdoc，避免白屏）
     // 不设置 sandbox：开放完整浏览器能力（localStorage、cookie、fetch、
@@ -3466,10 +3472,39 @@ function previewHtml(htmlCode) {
     modal.style.display = 'flex';
     document.body.style.overflow = 'hidden';
     updateHtmlPreviewFullscreenBtn();
+
+    // 压入历史记录：返回手势/返回键触发 popstate 时关闭预览而不是退出页面
+    if (!htmlPreviewOpen) {
+        htmlPreviewOpen = true;
+        history.pushState({ htmlPreview: true }, '');
+    }
 }
 
-// 隐藏 HTML 预览弹框
+// 浏览器返回（手势/返回键）弹出历史记录时关闭预览弹框。
+// 弹框已隐藏时（例如用户点了 × 后才触发）不做任何事，避免重复 history.back()。
+window.addEventListener('popstate', function () {
+    if (!htmlPreviewOpen) return;
+    const modal = document.getElementById('html-preview-modal');
+    if (modal && modal.style.display !== 'none') {
+        htmlPreviewOpen = false;
+        hideHtmlPreviewInner();
+    }
+});
+
+// 隐藏 HTML 预览弹框（用户主动关闭：× 按钮 / 点击遮罩）
 function hideHtmlPreview() {
+    hideHtmlPreviewInner();
+    if (htmlPreviewOpen) {
+        htmlPreviewOpen = false;
+        // 弹出打开时压入的历史记录（异步触发 popstate，届时弹框已隐藏，
+        // 上面的监听器会直接跳过，不会形成循环）
+        history.back();
+    }
+}
+
+// 实际的关闭逻辑：隐藏弹框、释放 iframe 和 blob URL、退出全屏。
+// 不操作历史记录（previewHtml 的清理和 popstate 处理都会复用）。
+function hideHtmlPreviewInner() {
     const modal = document.getElementById('html-preview-modal');
     if (!modal) return;
 

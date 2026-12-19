@@ -156,6 +156,14 @@
                 </div>
                 <div class="html-preview-body">
                     <!-- iframe is dynamically created by previewHtml() -->
+                    <!-- Invisible edge guards (mobile only): edge swipes that
+                         start inside the iframe cannot trigger the browser's
+                         swipe-back gesture, so these transparent strips sit
+                         above the iframe on both screen edges to let the
+                         gesture reach the page (popstate then closes the
+                         preview). -->
+                    <div class="html-preview-edge-guard html-preview-edge-left"></div>
+                    <div class="html-preview-edge-guard html-preview-edge-right"></div>
                 </div>
             </div>
         </div>
